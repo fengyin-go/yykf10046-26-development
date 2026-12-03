@@ -22,6 +22,8 @@ from app.services.retrain import RetrainService
 from app.services.comparison import ComparisonService
 from app.services.tag import TagService
 from app.services.overdue import OverdueService
+from app.services.takeover_voucher import TakeoverVoucherService
+from app.services.model_receipt import ModelReceiptService
 
 SERVICES: dict[str, BaseModuleService] = {
     "case": CaseService(),
@@ -44,6 +46,8 @@ SERVICES: dict[str, BaseModuleService] = {
     "comparison": ComparisonService(),
     "tag": TagService(),
     "overdue": OverdueService(),
+    "takeover_voucher": TakeoverVoucherService(),
+    "model_receipt": ModelReceiptService(),
 }
 
 

@@ -11,14 +11,20 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
-│   ├── src/api/              统一请求封装
+│   ├── src/views/TakeoverConsole.vue    人工接管台（凭据/领取/决定/迟到回包/回查）
+│   ├── src/data/modules.ts              业务模块配置（含接管两个新模块）
+│   ├── src/api/              统一请求封装与接管专用接口
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/takeover.py  人工接管专用编排接口 /api/takeover/*
+│   ├── app/services/takeover.py    无候选接管领域编排（状态流转只在此处）
+│   ├── app/services/takeover_voucher.py  不可归类凭据模块
+│   ├── app/services/model_receipt.py     模型回执（含迟到回包）模块
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   ├── app/store.py          内存数据仓库与示例数据
+│   └── tests/                接管全链路与并发互斥验收脚本
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -70,6 +76,42 @@ npm run dev
 | 对比视图 | `comparison` | 对比视图 | 对比名称、版本A、版本B |
 | 标签建议 | `tag` | 标签建议 | 案例编号、建议标签、关联案例 |
 | 超时提醒 | `overdue` | 超时提醒 | 案例编号、超时时长、提醒次数 |
+| 不可归类凭据 | `takeover_voucher` | 不可归类凭据 | 案例编号、无候选原因、推理尝试号、领取人、决定类别、纠错凭证 |
+| 模型回执 | `model_receipt` | 模型回执 | 回执编号、推理尝试号、回包状态、候选类别、是否采纳 |
+
+## 无有效候选的人工接管
+
+模型给不出有效候选（**服务失败、类别为空、回包中断**）时走独立接管链路，
+入口在侧边栏「人工接管台」（`/takeover`），状态流转全部位于
+`backend/app/services/takeover.py`，路由层只接收参数：
+
+1. **发起预测** `POST /api/takeover/predictions`：每次推理先落一张模型回执
+   （`model_receipt`，含推理尝试号与原始报文）；无有效候选时再生成不可归类凭据
+   （`takeover_voucher`），凭据保留失败原因、原推理尝试号与原回执编号。
+2. **待办** `GET /api/takeover/todos`：待处理/已领取凭据首屏即展示无有效候选原因。
+3. **专员领取** `POST /api/takeover/vouchers/{id}/claim`：同一凭据只能被领取一次，
+   领取人、领取时间与模型原因写入受理证据（SQLite `BEGIN IMMEDIATE` 串行化并发请求）。
+4. **离线决定** `POST /api/takeover/vouchers/{id}/decision`：领取后填写最终类别，
+   形成本案例唯一有效分类；重复决定、越权决定均被拒绝。
+5. **迟到回包** `POST /api/takeover/vouchers/{id}/late-receipt`：人工领取后到达的
+   模型回包生成新推理尝试号（凭据仍指向首尝试号），可按尝试号永久回查；
+   有效分类已存在时只登记并标记「未采纳」，不覆盖既有分类。
+6. **交回纠错** `POST /api/takeover/vouchers/{id}/handback`：从实际采纳的决定接续
+   生成纠错反馈（`feedback`），重复交回幂等复用同一凭证，受理证据随凭证保留。
+7. **全链路回查** `GET /api/takeover/vouchers/{id}/trace` 与
+   `GET /api/takeover/receipts/by-attempt/{attempt_no}`：
+   原始推理、领取事实、所有回执（含迟到回包）、未采纳材料、纠错凭证一次查全。
+
+一条案例最终仅保留一个可用于纠错的分类结果。验收脚本位于 `backend/tests/`：
+
+```bash
+# 先启动后端，再运行（python -I 隔离模式，不加载工作目录模块）
+.venv/bin/python -I tests/test_takeover_flow.py http://127.0.0.1:8000
+.venv/bin/python -I tests/test_takeover_race.py   http://127.0.0.1:8000
+```
+
+`test_takeover_race.py` 用 10 路并发验证领取与决定的互斥：恰好一次领取成功、
+恰好一个决定生效。
 
 ## 约定
 
